@@ -1,25 +1,55 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { parseStudentCsv, parseStudentExcel } from "./csv";
-import { TSHIRT_SIZES, type Student, type StudentImportRow, type Teacher, type TshirtSize } from "./types";
-
-const STORAGE_KEY = "rolf-event-registration-v1";
-const STARTER_TEACHERS = ["Angel", "Shakina", "Dixcy", "Ruth", "Vidya"];
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { TSHIRT_SIZES, type Student, type Teacher, type TshirtSize } from "./types";
 
 interface StoredData {
   students: Student[];
   teachers: Teacher[];
 }
 
+interface RegistrationJob {
+  student: Student;
+  teacher: Teacher;
+  tshirtSize: TshirtSize;
+}
+
+interface SaveToast {
+  message: string;
+  kind: "success" | "error";
+}
+
+const WEB_APP_BASE = import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL?.trim() ?? "";
+
 function messageFromError(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong. Please try again.";
 }
 
-function csvCell(value: string | number | undefined): string {
-  return `"${String(value ?? "").replace(/"/g, '""')}"`;
+async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  if (!WEB_APP_BASE) {
+    throw new Error("Set VITE_GOOGLE_APPS_SCRIPT_URL in .env to the deployed Apps Script web-app URL, then restart.");
+  }
+  const url = new URL(WEB_APP_BASE);
+  url.searchParams.set("path", path);
+  const headers = new Headers(options.headers);
+  if (options.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "text/plain;charset=utf-8");
+  }
+
+  const response = await fetch(url, { ...options, headers });
+  const text = await response.text();
+  let payload: { error?: string };
+  try {
+    payload = JSON.parse(text) as { error?: string };
+  } catch {
+    throw new Error(`Google Apps Script returned an invalid response (HTTP ${response.status}).`);
+  }
+  if (!response.ok || payload.error) {
+    throw new Error(payload.error || `Google Apps Script request failed (HTTP ${response.status}).`);
+  }
+  return payload as T;
 }
 
-function starterTeachers(): Teacher[] {
-  return STARTER_TEACHERS.map((name) => ({ id: name.toLowerCase(), name }));
+function csvCell(value: string | number | undefined): string {
+  return `"${String(value ?? "").replace(/"/g, '""')}"`;
 }
 
 export default function App() {
@@ -31,51 +61,61 @@ export default function App() {
   const [selectedStudentId, setSelectedStudentId] = useState("");
   const [selectedTeacherId, setSelectedTeacherId] = useState("");
   const [selectedSize, setSelectedSize] = useState<TshirtSize | "">("");
-  const [teacherName, setTeacherName] = useState("");
   const [reportTeacherId, setReportTeacherId] = useState("");
   const [page, setPage] = useState<"register" | "reports">("register");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const [pendingStudentIds, setPendingStudentIds] = useState<Set<string>>(() => new Set());
+  const [saveToast, setSaveToast] = useState<SaveToast | null>(null);
+  const registrationQueue = useRef<RegistrationJob[]>([]);
+  const processingRegistrations = useRef(false);
+  const toastTimer = useRef<number | null>(null);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const data = JSON.parse(saved) as StoredData;
-        if (!Array.isArray(data.students) || !Array.isArray(data.teachers)) {
-          throw new Error("Saved roster data has an invalid format.");
+    let active = true;
+    async function loadData() {
+      try {
+        const data = await apiRequest<StoredData>("students");
+        if (active) {
+          setStudents(data.students);
+          setTeachers(data.teachers);
+          setStorageReady(true);
         }
-        setStudents(data.students);
-        setTeachers(data.teachers);
-      } else {
-        const initialTeachers = starterTeachers();
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({ students: [], teachers: initialTeachers }));
-        setTeachers(initialTeachers);
+      } catch (loadError) {
+        if (active) setError(`Could not load Google Sheets data: ${messageFromError(loadError)}`);
+      } finally {
+        if (active) setLoading(false);
       }
-      setStorageReady(true);
-    } catch (loadError) {
-      setError(`Could not load this browser's saved data: ${messageFromError(loadError)}`);
-    } finally {
-      setLoading(false);
     }
+
+    void loadData();
+    return () => { active = false; };
   }, []);
 
-  function saveData(nextStudents: Student[], nextTeachers: Teacher[], successMessage: string): boolean {
+  useEffect(() => () => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+  }, []);
+
+  function showSaveToast(message: string, kind: SaveToast["kind"]) {
+    setSaveToast({ message, kind });
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setSaveToast(null), 4500);
+  }
+
+  async function handleRefresh() {
+    setBusy(true);
+    setError("");
+    setNotice("");
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        students: nextStudents,
-        teachers: nextTeachers,
-      }));
-      setStudents(nextStudents);
-      setTeachers(nextTeachers);
-      setNotice(successMessage);
-      setError("");
-      return true;
-    } catch (saveError) {
-      setError(`Could not save data on this device: ${messageFromError(saveError)}`);
-      return false;
+      const data = await apiRequest<StoredData>("students");
+      setStudents(data.students);
+      setTeachers(data.teachers);
+      setNotice("Roster refreshed from Google Sheets.");
+    } catch (refreshError) {
+      setError(`Could not refresh Google Sheets data: ${messageFromError(refreshError)}`);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -117,85 +157,68 @@ export default function App() {
     count: reportStudents.filter((student) => student.tshirtSize === size).length,
   })).filter((item) => item.count > 0);
 
-  function handleAddTeacher(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const name = teacherName.trim();
-    if (!name || !storageReady) return;
-    if (teachers.some((teacher) => teacher.name.toLowerCase() === name.toLowerCase())) {
-      setError(`"${name}" is already on the teacher list.`);
-      return;
-    }
-
-    const id = `teacher-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const nextTeachers = [...teachers, { id, name }].sort((a, b) => a.name.localeCompare(b.name));
-    if (saveData(students, nextTeachers, `${name} added to this device's teacher list.`)) {
-      setTeacherName("");
-    }
-  }
-
-  function handleRegister(event: FormEvent<HTMLFormElement>) {
+  async function handleRegister(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedStudent || !selectedTeacher || !selectedSize || !storageReady) return;
+    if (registrationQueue.current.some((job) => job.student.id === selectedStudent.id)) return;
     if (selectedStudent.teacherId) {
       setError("This student is already registered under a teacher.");
       return;
     }
 
-    const nextStudents = students.map((student) =>
-      student.id === selectedStudent.id
-        ? {
-            ...student,
-            teacherId: selectedTeacher.id,
-            teacherName: selectedTeacher.name,
-            tshirtSize: selectedSize,
-          }
-        : student,
-    );
-    if (saveData(
-      nextStudents,
-      teachers,
-      `${selectedStudent.name || `Coupon ${selectedStudent.couponNo}`} registered under ${selectedTeacher.name}.`,
-    )) {
-      setSelectedStudentId("");
-      setSelectedSize("");
-      setSearch("");
-    }
-  }
-
-  async function handleImport(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file || !storageReady) return;
-    setBusy(true);
+    const job = {
+      student: selectedStudent,
+      teacher: selectedTeacher,
+      tshirtSize: selectedSize,
+    };
+    const displayName = job.student.name || `Coupon ${job.student.couponNo}`;
+    registrationQueue.current.push(job);
+    setPendingStudentIds((current) => new Set(current).add(job.student.id));
     setError("");
     setNotice("");
+    setSelectedStudentId("");
+    setSelectedTeacherId("");
+    setSelectedSize("");
+    setSearch("");
+    showSaveToast(`Saving ${displayName} in the background…`, "success");
+    void processRegistrationQueue();
+  }
+
+  async function processRegistrationQueue() {
+    if (processingRegistrations.current) return;
+    processingRegistrations.current = true;
     try {
-      const extension = file.name.split(".").pop()?.toLowerCase();
-      let rows: StudentImportRow[];
-      if (extension === "csv") {
-        rows = parseStudentCsv(await file.text());
-      } else if (extension === "xls" || extension === "xlsx") {
-        rows = await parseStudentExcel(await file.arrayBuffer());
-      } else {
-        throw new Error("Choose a CSV, XLS, or XLSX file.");
+      while (registrationQueue.current.length > 0) {
+        const job = registrationQueue.current[0];
+        const displayName = job.student.name || `Coupon ${job.student.couponNo}`;
+        try {
+          const result = await apiRequest<{ student: Student }>("register", {
+            method: "POST",
+            body: JSON.stringify({
+              rowIndex: job.student.rowIndex,
+              couponNo: job.student.couponNo,
+              teacherName: job.teacher.name,
+              tshirtSize: job.tshirtSize,
+            }),
+          });
+          setStudents((current) => current.map((item) => item.id === job.student.id ? result.student : item));
+          setError("");
+          showSaveToast(`${displayName} saved to Google Sheets.`, "success");
+        } catch (registrationError) {
+          const message = `Registration failed for ${displayName}: ${messageFromError(registrationError)}`;
+          setError(message);
+          showSaveToast(message, "error");
+        } finally {
+          setPendingStudentIds((current) => {
+            const next = new Set(current);
+            next.delete(job.student.id);
+            return next;
+          });
+          registrationQueue.current.shift();
+        }
       }
-      const imported = new Map(students.map((student) => [student.id, student]));
-      rows.forEach((row: StudentImportRow) => {
-        const id = encodeURIComponent(row.couponNo);
-        imported.set(id, { ...imported.get(id), ...row, id });
-      });
-      const nextStudents = [...imported.values()].sort((a, b) =>
-        a.couponNo.localeCompare(b.couponNo, undefined, { numeric: true }),
-      );
-      saveData(
-        nextStudents,
-        teachers,
-        `Imported ${rows.length} student records to this device. Existing registrations were preserved.`,
-      );
-    } catch (importError) {
-      setError(`Import failed: ${messageFromError(importError)}`);
     } finally {
-      setBusy(false);
-      if (fileInput.current) fileInput.current.value = "";
+      processingRegistrations.current = false;
     }
   }
 
@@ -226,7 +249,7 @@ export default function App() {
   if (loading) {
     return (
       <main className="centered-page">
-        <div className="loading"><span className="spinner" /> Loading this device’s roster…</div>
+        <div className="loading"><span className="spinner" /> Connecting to Google Sheets…</div>
       </main>
     );
   }
@@ -239,7 +262,9 @@ export default function App() {
           <div><strong>ROLF</strong><span>CHRISTMAS EVENT</span></div>
         </div>
         <div className="user-area">
-          <span className="local-badge">LOCAL ONLY</span>
+          <span className={storageReady ? "local-badge" : "setup-badge"}>
+            {storageReady ? "GOOGLE SHEETS" : "NOT CONNECTED"}
+          </span>
         </div>
       </header>
 
@@ -255,13 +280,15 @@ export default function App() {
           </div>
         </section>
 
-        <div className="alert warning local-only-notice">
-          Local-only mode: roster and registrations stay in this browser on this device. They are not saved to Firebase or synced to other devices. Download CSV backups regularly.
-        </div>
+        {storageReady && (
+          <div className="alert success">
+            Connected to your Google Sheet through Apps Script. Teacher assignments and T-shirt sizes are saved in the student's row.
+          </div>
+        )}
 
         {!storageReady && (
           <div className="alert error" role="alert">
-            {error || "Local storage is unavailable. The app cannot safely save registration changes."}
+            {error || "Google Sheets is unavailable. The app cannot save registration changes."}
           </div>
         )}
         {storageReady && (error || notice) && (
@@ -281,19 +308,11 @@ export default function App() {
             <section className="panel roster-panel">
               <div className="panel-heading">
                 <div><p className="eyebrow">STUDENT ROSTER</p><h2>Find a student</h2></div>
-                <label className={`button secondary import-button ${busy || !storageReady ? "disabled" : ""}`}>
-                  {busy ? "Working…" : "Import Student File"}
-                  <input
-                    ref={fileInput}
-                    type="file"
-                    accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                    disabled={busy || !storageReady}
-                    onChange={handleImport}
-                    aria-label="Import student spreadsheet"
-                  />
-                </label>
+                <button className="button secondary" onClick={handleRefresh} disabled={busy || !storageReady}>
+                  {busy ? "Refreshing…" : "Refresh Sheet"}
+                </button>
               </div>
-              <p className="muted small-text">Import the “Student list” as CSV, XLS, or XLSX. Search matches coupon number or name.</p>
+              <p className="muted small-text">Roster data loads directly from your Google Sheet. Search matches coupon number or name.</p>
               <label className="search-box">
                 <span aria-hidden="true">⌕</span>
                 <input
@@ -306,22 +325,26 @@ export default function App() {
               {search.trim() ? (
                 filteredStudents.length ? (
                   <div className="results-list">
-                    {filteredStudents.map((student) => (
-                      <button
-                        key={student.id}
-                        className={`student-result ${selectedStudentId === student.id ? "selected" : ""} ${student.teacherId ? "registered" : ""}`}
-                        onClick={() => { setSelectedStudentId(student.id); setSelectedTeacherId(""); setSelectedSize(""); }}
-                      >
-                        <span className="student-avatar">{(student.name || "#").slice(0, 1).toUpperCase()}</span>
-                        <span className="student-main">
-                          <strong>{student.name || "Name not listed"}</strong>
-                          <span>Coupon {student.couponNo}{student.age ? ` · Age ${student.age}` : ""}</span>
-                        </span>
-                        <span className={`status-pill ${student.teacherId ? "complete" : "pending"}`}>
-                          {student.teacherId ? "Registered" : "Not registered"}
-                        </span>
-                      </button>
-                    ))}
+                    {filteredStudents.map((student) => {
+                      const saving = pendingStudentIds.has(student.id);
+                      return (
+                        <button
+                          key={student.id}
+                          className={`student-result ${selectedStudentId === student.id ? "selected" : ""} ${student.teacherId ? "registered" : ""}`}
+                          disabled={saving}
+                          onClick={() => { setSelectedStudentId(student.id); setSelectedTeacherId(""); setSelectedSize(""); }}
+                        >
+                          <span className="student-avatar">{(student.name || "#").slice(0, 1).toUpperCase()}</span>
+                          <span className="student-main">
+                            <strong>{student.name || "Name not listed"}</strong>
+                            <span>Coupon {student.couponNo}{student.age ? ` · Age ${student.age}` : ""}</span>
+                          </span>
+                          <span className={`status-pill ${saving ? "saving" : student.teacherId ? "complete" : "pending"}`}>
+                            {saving ? "Saving…" : student.teacherId ? "Registered" : "Not registered"}
+                          </span>
+                        </button>
+                      );
+                    })}
                     {filteredStudents.length === 30 && <p className="muted small-text">Showing first 30 matches. Refine your search.</p>}
                   </div>
                 ) : <div className="empty-state">No student matches that name or coupon number.</div>
@@ -378,22 +401,12 @@ export default function App() {
                         ))}
                       </div>
                     </fieldset>
-                    <button className="button primary wide" type="submit" disabled={!storageReady || !selectedTeacherId || !selectedSize}>
+                    <button className="button primary wide" type="submit" disabled={busy || !storageReady || !selectedTeacherId || !selectedSize}>
                       Register student
                     </button>
                   </form>
                 </>
               )}
-              <div className="divider" />
-              <form className="add-teacher-form" onSubmit={handleAddTeacher}>
-                <label className="field">
-                  <span>Add a teacher</span>
-                  <div className="inline-input">
-                    <input value={teacherName} onChange={(event) => setTeacherName(event.target.value)} placeholder="Teacher name" />
-                    <button className="button secondary" type="submit" disabled={!storageReady || !teacherName.trim()}>Add</button>
-                  </div>
-                </label>
-              </form>
             </section>
           </div>
         ) : (
@@ -447,8 +460,17 @@ export default function App() {
             ) : <div className="empty-state">Choose a teacher to view their roster and T-shirt totals.</div>}
           </section>
         )}
-        <footer className="footer-note">Local-only mode: data is stored in this browser. Export a backup before clearing browser data or changing devices.</footer>
+        <footer className="footer-note">
+          {storageReady
+            ? "Teacher assignments and T-shirt sizes are saved to the student's row in Google Sheets."
+            : "Deploy the Apps Script web app and set its URL in .env to load or update student rows."}
+        </footer>
       </main>
+      {saveToast && (
+        <div className={`save-toast ${saveToast.kind}`} role={saveToast.kind === "error" ? "alert" : "status"}>
+          {saveToast.message}
+        </div>
+      )}
     </div>
   );
 }

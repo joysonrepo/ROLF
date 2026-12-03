@@ -1,24 +1,22 @@
 # ROLF Event Registration
 
-The app currently runs in **local-only mode** with no sign-in. It stores the imported roster, teacher assignments, and T-shirt sizes in this browser's local storage. Data is not sent to Firebase and does not sync to another browser or device.
+The app reads the student roster from Google Sheets and writes the selected teacher and T-shirt size into that student's row. It does not use Firebase, a service-account key, or an app sign-in.
 
-## Run locally
+## Set up the Google Sheet connection
 
-```sh
-npm install
-npm run dev
-```
+1. Open the student spreadsheet and choose **Extensions > Apps Script**.
+2. Replace the editor contents with [`apps-script/code.gs`](./apps-script/code.gs) and save.
+3. For the URL already configured in `.env`, choose **Deploy > Manage deployments**, edit that deployment, select **New version**, and deploy. Set **Execute as** to **Me** and **Who has access** to **Anyone**. Authorize when prompted.
+4. If you create a new deployment instead, replace `VITE_GOOGLE_APPS_SCRIPT_URL` in `.env` with its `/exec` URL.
+5. Restart the app with `npm run dev`.
 
-Open the URL printed by Vite (normally `http://localhost:5173`). Do not open `index.html` directly from File Explorer; Vite must serve the app.
+The selected Apps Script access mode means **anyone who obtains the deployment URL can read the roster and write the Teacher/Size columns**. Keep the URL private and do not publish or host this app publicly. The spreadsheet itself can remain restricted.
 
-## Importing students
+## Sheet layout and registration
 
-In Google Sheets, open the **Student list** tab and download it as CSV, or choose the Excel workbook from your computer. In the app, choose **Import Student File** to import CSV, XLS, or XLSX. The first worksheet is read for Excel files. The import recognizes the columns shown in the sheet (`Name`, `Age`, `Phone No`, `Coupon No`, `Gender`, and `Received`) and requires a unique coupon number for each row. Re-imports merge the source fields and preserve existing teacher assignments and T-shirt sizes.
+- The script finds the worksheet with a **Coupon No** header (it prefers tabs named **Student list** or **Stundent list**). `Name`, `Age`, `Phone No`, `Gender`, and `Received` are also loaded when present.
+- On the first request, the script adds **Teacher** and **Size** columns at the end if they do not already exist.
+- Registering a student writes the chosen teacher and size to those columns on the same row. The script checks the coupon number again before writing to avoid updating a stale row.
+- The available teachers start with Angel, Shakina, Dixcy, Ruth, and Vidya, plus teacher names already found in the Teacher column.
 
-The starter teachers are Angel, Shakina, Dixcy, Ruth, and Vidya. Staff can add more in the app. A teacher's 10–15 student range is advisory; the app warns above 15 but does not block registration. T-shirt choices are XXS, XS, S, M, L, XL, and XXL.
-
-## Local data and privacy
-
-Local browser storage can be cleared by browser settings and is not a backup. Download each teacher's CSV report regularly. Use this mode only on a device you control; anyone using the same browser profile can see the roster.
-
-Firebase authentication and Firestore access were intentionally removed for this mode. To use shared Firebase data later, authentication and restricted Firestore rules must be restored; do not make the student collection publicly readable or writable.
+The app supports XXS, XS, S, M, L, XL, and XXL. The 10–15 student range per teacher is advisory. Download teacher CSV reports regularly and use Google Sheets version history or export for backups.

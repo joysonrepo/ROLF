@@ -3,6 +3,7 @@ export type TshirtSize = (typeof TSHIRT_SIZES)[number];
 
 export interface Student {
   id: string;
+  rowIndex: number;
   couponNo: string;
   name: string;
   age: string;
@@ -19,13 +20,4 @@ export interface Student {
 export interface Teacher {
   id: string;
   name: string;
-}
-
-export interface StudentImportRow {
-  couponNo: string;
-  name: string;
-  age: string;
-  phoneNo: string;
-  gender: string;
-  received: string;
 }
