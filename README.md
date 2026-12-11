@@ -16,6 +16,9 @@ The selected Apps Script access mode means **anyone who obtains the deployment U
 
 - The script finds the worksheet with a **Coupon No** header (it prefers tabs named **Student list** or **Stundent list**). `Name`, `Age`, `Phone No`, `Gender`, and `Received` are also loaded when present.
 - On the first request, the script adds **Teacher** and **Size** columns at the end if they do not already exist.
+- Student search results are green when a coupon number is present and the **Received** cell has a value, yellow when a coupon number is present but **Received** is empty, and red when the coupon number is missing. Named roster rows without coupon numbers are included so they can be identified and corrected.
+- On the registration page, choose **Add new kid** to open a form. Coupon number and name are required; age, phone number, and gender are optional. Adding a kid writes a new row to the roster, and coupon numbers must be unique.
+- On **Teacher lists & T-shirts**, T-shirt and BigBox responses have separate save actions, each of which can update all students assigned to the selected teacher. Teacher-wide selectors prefill when all assigned students share the same saved response; individual rows prefill their own saved responses. Each student row has separate save actions. The script adds **T-shirt Option** and **BigBox** columns if needed.
 - Registering a student writes the chosen teacher and size to those columns on the same row. The script checks the coupon number again before writing to avoid updating a stale row.
 - The available teachers start with Angel, Shakina, Dixcy, Ruth, and Vidya, plus teacher names already found in the Teacher column.
 

@@ -17,6 +17,21 @@ interface SaveToast {
   kind: "success" | "error";
 }
 
+interface StudentOptionDraft {
+  tshirtOption: string;
+  bigBox: string;
+}
+
+type StudentOptionField = "tshirtOption" | "bigBox";
+
+function getCommonOption(students: Student[], field: StudentOptionField): string {
+  if (students.length === 0) return "";
+  const firstValue = students[0][field]?.trim().toLowerCase();
+  if (firstValue !== "yes" && firstValue !== "no") return "";
+  if (!students.every((student) => student[field]?.trim().toLowerCase() === firstValue)) return "";
+  return firstValue === "yes" ? "Yes" : "No";
+}
+
 const WEB_APP_BASE = import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL?.trim() ?? "";
 
 function messageFromError(error: unknown): string {
@@ -52,6 +67,11 @@ function csvCell(value: string | number | undefined): string {
   return `"${String(value ?? "").replace(/"/g, '""')}"`;
 }
 
+function getRosterStatus(student: Student): "received" | "awaiting" | "missing-coupon" {
+  if (!student.couponNo.trim()) return "missing-coupon";
+  return student.received.trim() ? "received" : "awaiting";
+}
+
 export default function App() {
   const [students, setStudents] = useState<Student[]>([]);
   const [teachers, setTeachers] = useState<Teacher[]>([]);
@@ -62,7 +82,14 @@ export default function App() {
   const [selectedTeacherId, setSelectedTeacherId] = useState("");
   const [selectedSize, setSelectedSize] = useState<TshirtSize | "">("");
   const [reportTeacherId, setReportTeacherId] = useState("");
+  const [reportTshirtOption, setReportTshirtOption] = useState("");
+  const [reportBigBox, setReportBigBox] = useState("");
+  const [studentOptionDrafts, setStudentOptionDrafts] = useState<Record<number, StudentOptionDraft>>({});
+  const [pendingOptionRows, setPendingOptionRows] = useState<Set<number>>(() => new Set());
+  const [savingOptionFields, setSavingOptionFields] = useState<Record<number, StudentOptionField>>({});
   const [page, setPage] = useState<"register" | "reports">("register");
+  const [addStudentFormOpen, setAddStudentFormOpen] = useState(false);
+  const [newStudent, setNewStudent] = useState({ couponNo: "", name: "", age: "", phoneNo: "", gender: "" });
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -111,11 +138,145 @@ export default function App() {
       const data = await apiRequest<StoredData>("students");
       setStudents(data.students);
       setTeachers(data.teachers);
+      setStudentOptionDrafts({});
+      const currentReportStudents = data.students.filter((student) => student.teacherId === reportTeacherId);
+      setReportTshirtOption(getCommonOption(currentReportStudents, "tshirtOption"));
+      setReportBigBox(getCommonOption(currentReportStudents, "bigBox"));
       setNotice("Roster refreshed from Google Sheets.");
     } catch (refreshError) {
       setError(`Could not refresh Google Sheets data: ${messageFromError(refreshError)}`);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleAddStudent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!storageReady) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await apiRequest<{ student: Student }>("add-student", {
+        method: "POST",
+        body: JSON.stringify(newStudent),
+      });
+      setStudents((current) => [...current, result.student]);
+      setSearch(result.student.couponNo);
+      setSelectedStudentId("");
+      setNewStudent({ couponNo: "", name: "", age: "", phoneNo: "", gender: "" });
+      setAddStudentFormOpen(false);
+      setNotice(`${result.student.name} was added to the roster.`);
+    } catch (addError) {
+      setError(`Could not add student: ${messageFromError(addError)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpdateTeacherOption(field: StudentOptionField) {
+    const value = field === "tshirtOption" ? reportTshirtOption : reportBigBox;
+    if (!reportTeacher || !value || !storageReady || reportStudents.length === 0 || pendingOptionRows.size > 0 || busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await apiRequest<{
+        updatedCount: number;
+        students: Array<Pick<Student, "rowIndex"> & Partial<Pick<Student, StudentOptionField>>>;
+      }>(
+        "teacher-options",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            teacherName: reportTeacher.name,
+            [field]: value,
+          }),
+        },
+      );
+      const updatedStudents = new Map(result.students.map((student) => [student.rowIndex, student]));
+      setStudents((current) => current.map((student) => {
+        const updated = updatedStudents.get(student.rowIndex);
+        return updated ? { ...student, ...updated } : student;
+      }));
+      setStudentOptionDrafts((current) => {
+        const next = { ...current };
+        result.students.forEach((student) => {
+          const draft = next[student.rowIndex];
+          if (draft) next[student.rowIndex] = { ...draft, [field]: student[field] ?? value };
+        });
+        return next;
+      });
+      const optionName = field === "tshirtOption" ? "T-shirt option" : "BigBox";
+      setNotice(`Updated ${optionName} for ${result.updatedCount} students assigned to ${reportTeacher.name}.`);
+    } catch (updateError) {
+      setError(`Could not update teacher options: ${messageFromError(updateError)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpdateStudentOption(student: Student, field: StudentOptionField, value: string) {
+    if (!reportTeacher || !storageReady || !value || busy || pendingOptionRows.has(student.rowIndex)) return;
+    setPendingOptionRows((current) => new Set(current).add(student.rowIndex));
+    setSavingOptionFields((current) => ({ ...current, [student.rowIndex]: field }));
+    setError("");
+    setNotice("");
+    try {
+      const result = await apiRequest<{
+        student: Pick<Student, "rowIndex"> & Partial<Pick<Student, StudentOptionField>>;
+      }>(
+        "student-options",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            rowIndex: student.rowIndex,
+            couponNo: student.couponNo,
+            name: student.name,
+            teacherName: reportTeacher.name,
+            [field]: value,
+          }),
+        },
+      );
+      setStudents((current) => current.map((item) => item.rowIndex === result.student.rowIndex
+        ? { ...item, ...result.student }
+        : item));
+      const updatedReportStudents = reportStudents.map((item) => item.rowIndex === student.rowIndex
+        ? { ...item, ...result.student }
+        : item);
+      if (field === "tshirtOption") {
+        setReportTshirtOption(getCommonOption(updatedReportStudents, field));
+      } else {
+        setReportBigBox(getCommonOption(updatedReportStudents, field));
+      }
+      setStudentOptionDrafts((current) => {
+        const draft = current[student.rowIndex] ?? {
+          tshirtOption: student.tshirtOption ?? "",
+          bigBox: student.bigBox ?? "",
+        };
+        return {
+          ...current,
+          [student.rowIndex]: {
+            ...draft,
+            [field]: result.student[field] ?? value,
+          },
+        };
+      });
+      const optionName = field === "tshirtOption" ? "T-shirt option" : "BigBox";
+      setNotice(`Updated ${optionName} for ${student.name || `Coupon ${student.couponNo}`}.`);
+    } catch (updateError) {
+      setError(`Could not update options for ${student.name || `Coupon ${student.couponNo}`}: ${messageFromError(updateError)}`);
+    } finally {
+      setPendingOptionRows((current) => {
+        const next = new Set(current);
+        next.delete(student.rowIndex);
+        return next;
+      });
+      setSavingOptionFields((current) => {
+        const next = { ...current };
+        delete next[student.rowIndex];
+        return next;
+      });
     }
   }
 
@@ -225,7 +386,7 @@ export default function App() {
   function downloadTeacherCsv() {
     if (!reportTeacher) return;
     const rows = [
-      ["Teacher", "Student name", "Coupon no", "Age", "Phone no", "Gender", "T-shirt size", "Received"],
+      ["Teacher", "Student name", "Coupon no", "Age", "Phone no", "Gender", "T-shirt size", "T-shirt option", "BigBox", "Received"],
       ...reportStudents.map((student) => [
         reportTeacher.name,
         student.name,
@@ -234,6 +395,8 @@ export default function App() {
         student.phoneNo,
         student.gender,
         student.tshirtSize ?? "",
+        student.tshirtOption ?? "",
+        student.bigBox ?? "",
         student.received,
       ]),
     ];
@@ -308,11 +471,78 @@ export default function App() {
             <section className="panel roster-panel">
               <div className="panel-heading">
                 <div><p className="eyebrow">STUDENT ROSTER</p><h2>Find a student</h2></div>
-                <button className="button secondary" onClick={handleRefresh} disabled={busy || !storageReady}>
-                  {busy ? "Refreshing…" : "Refresh Sheet"}
-                </button>
+                <div className="roster-actions">
+                  <button
+                    className="button primary"
+                    type="button"
+                    onClick={() => {
+                      setAddStudentFormOpen((open) => {
+                        if (open) setNewStudent({ couponNo: "", name: "", age: "", phoneNo: "", gender: "" });
+                        return !open;
+                      });
+                      setError("");
+                    }}
+                    disabled={busy || !storageReady}
+                    aria-expanded={addStudentFormOpen}
+                  >
+                    {addStudentFormOpen ? "Cancel" : "Add new kid"}
+                  </button>
+                  <button className="button secondary" onClick={handleRefresh} disabled={busy || !storageReady}>
+                    {busy ? "Saving…" : "Refresh Sheet"}
+                  </button>
+                </div>
               </div>
               <p className="muted small-text">Roster data loads directly from your Google Sheet. Search matches coupon number or name.</p>
+              {addStudentFormOpen && (
+                <form onSubmit={handleAddStudent} className="stacked-form add-student-form">
+                  <h3>Add a kid to the roster</h3>
+                  <label className="field">
+                    <span>Coupon number</span>
+                    <input
+                      value={newStudent.couponNo}
+                      onChange={(event) => setNewStudent((current) => ({ ...current, couponNo: event.target.value }))}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Name</span>
+                    <input
+                      value={newStudent.name}
+                      onChange={(event) => setNewStudent((current) => ({ ...current, name: event.target.value }))}
+                      required
+                    />
+                  </label>
+                  <div className="add-student-fields">
+                    <label className="field">
+                      <span>Age</span>
+                      <input
+                        type="number"
+                        min="0"
+                        value={newStudent.age}
+                        onChange={(event) => setNewStudent((current) => ({ ...current, age: event.target.value }))}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Phone number</span>
+                      <input
+                        type="tel"
+                        value={newStudent.phoneNo}
+                        onChange={(event) => setNewStudent((current) => ({ ...current, phoneNo: event.target.value }))}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Gender</span>
+                      <input
+                        value={newStudent.gender}
+                        onChange={(event) => setNewStudent((current) => ({ ...current, gender: event.target.value }))}
+                      />
+                    </label>
+                  </div>
+                  <button className="button primary wide" type="submit" disabled={busy || !storageReady}>
+                    {busy ? "Adding…" : "Add kid"}
+                  </button>
+                </form>
+              )}
               <label className="search-box">
                 <span aria-hidden="true">⌕</span>
                 <input
@@ -327,20 +557,26 @@ export default function App() {
                   <div className="results-list">
                     {filteredStudents.map((student) => {
                       const saving = pendingStudentIds.has(student.id);
+                      const rosterStatus = getRosterStatus(student);
                       return (
                         <button
                           key={student.id}
-                          className={`student-result ${selectedStudentId === student.id ? "selected" : ""} ${student.teacherId ? "registered" : ""}`}
+                          className={`student-result validation-${rosterStatus} ${selectedStudentId === student.id ? "selected" : ""} ${student.teacherId ? "registered" : ""}`}
                           disabled={saving}
                           onClick={() => { setSelectedStudentId(student.id); setSelectedTeacherId(""); setSelectedSize(""); }}
                         >
                           <span className="student-avatar">{(student.name || "#").slice(0, 1).toUpperCase()}</span>
                           <span className="student-main">
                             <strong>{student.name || "Name not listed"}</strong>
-                            <span>Coupon {student.couponNo}{student.age ? ` · Age ${student.age}` : ""}</span>
+                            <span>{student.couponNo ? `Coupon ${student.couponNo}` : "Coupon missing"}{student.age ? ` · Age ${student.age}` : ""}</span>
                           </span>
-                          <span className={`status-pill ${saving ? "saving" : student.teacherId ? "complete" : "pending"}`}>
-                            {saving ? "Saving…" : student.teacherId ? "Registered" : "Not registered"}
+                          <span className="student-statuses">
+                            <span className={`validation-pill ${rosterStatus}`}>
+                              {rosterStatus === "received" ? "Received" : rosterStatus === "awaiting" ? "Not received" : "Missing coupon"}
+                            </span>
+                            <span className={`status-pill ${saving ? "saving" : student.teacherId ? "complete" : "pending"}`}>
+                              {saving ? "Saving…" : student.teacherId ? "Registered" : "Not registered"}
+                            </span>
                           </span>
                         </button>
                       );
@@ -365,6 +601,8 @@ export default function App() {
                   <p>{selectedStudent.name || `Coupon ${selectedStudent.couponNo}`} is with <strong>{selectedStudent.teacherName}</strong>.</p>
                   <p className="muted">T-shirt size: {selectedStudent.tshirtSize || "Not recorded"}</p>
                 </div>
+              ) : !selectedStudent.couponNo.trim() ? (
+                <div className="empty-state compact">Add a coupon number to this roster entry before registering the student.</div>
               ) : (
                 <>
                   <div className="selected-student">
@@ -419,7 +657,17 @@ export default function App() {
             </div>
             <label className="field report-select">
               <span>Select teacher</span>
-              <select value={reportTeacherId} onChange={(event) => setReportTeacherId(event.target.value)}>
+              <select
+                value={reportTeacherId}
+                disabled={busy || pendingOptionRows.size > 0}
+                onChange={(event) => {
+                  const teacherId = event.target.value;
+                  const selectedTeacherStudents = students.filter((student) => student.teacherId === teacherId);
+                  setReportTeacherId(teacherId);
+                  setReportTshirtOption(getCommonOption(selectedTeacherStudents, "tshirtOption"));
+                  setReportBigBox(getCommonOption(selectedTeacherStudents, "bigBox"));
+                }}
+              >
                 <option value="">Choose a teacher</option>
                 {teachers.map((teacher) => {
                   const count = teacherCounts.get(teacher.id) ?? 0;
@@ -429,6 +677,52 @@ export default function App() {
             </label>
             {reportTeacher ? (
               <>
+                <div className="teacher-options-form">
+                  <div>
+                    <p className="eyebrow">TEACHER OPTIONS</p>
+                    <p className="muted small-text">
+                      Submit each answer separately for all {reportStudents.length} students assigned to {reportTeacher.name}.
+                    </p>
+                  </div>
+                  <div className="teacher-option-fields">
+                    <div className="teacher-option-control">
+                      <label className="field">
+                        <span>T-shirt option</span>
+                        <select value={reportTshirtOption} onChange={(event) => setReportTshirtOption(event.target.value)} disabled={busy || pendingOptionRows.size > 0}>
+                          <option value="">Choose Yes or No</option>
+                          <option value="Yes">Yes</option>
+                          <option value="No">No</option>
+                        </select>
+                      </label>
+                      <button
+                        className="button primary"
+                        type="button"
+                        disabled={busy || pendingOptionRows.size > 0 || reportStudents.length === 0 || !reportTshirtOption}
+                        onClick={() => { void handleUpdateTeacherOption("tshirtOption"); }}
+                      >
+                        {busy ? "Updating…" : "Update T-shirt"}
+                      </button>
+                    </div>
+                    <div className="teacher-option-control">
+                      <label className="field">
+                        <span>BigBox</span>
+                        <select value={reportBigBox} onChange={(event) => setReportBigBox(event.target.value)} disabled={busy || pendingOptionRows.size > 0}>
+                          <option value="">Choose Yes or No</option>
+                          <option value="Yes">Yes</option>
+                          <option value="No">No</option>
+                        </select>
+                      </label>
+                      <button
+                        className="button primary"
+                        type="button"
+                        disabled={busy || pendingOptionRows.size > 0 || reportStudents.length === 0 || !reportBigBox}
+                        onClick={() => { void handleUpdateTeacherOption("bigBox"); }}
+                      >
+                        {busy ? "Updating…" : "Update BigBox"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
                 <div className="report-summary">
                   <div className="report-count"><strong>{reportStudents.length}</strong><span>students assigned</span></div>
                   <div className="size-summary">
@@ -444,14 +738,74 @@ export default function App() {
                 {reportStudents.length ? (
                   <div className="table-scroll">
                     <table>
-                      <thead><tr><th>Student</th><th>Coupon</th><th>Age</th><th>Phone</th><th>Gender</th><th>T-shirt</th></tr></thead>
+                      <thead><tr><th>Student</th><th>Coupon</th><th>Age</th><th>Phone</th><th>Gender</th><th>T-shirt size</th><th>T-shirt option</th><th>BigBox</th></tr></thead>
                       <tbody>
-                        {reportStudents.map((student) => (
-                          <tr key={student.id}>
-                            <td>{student.name || "—"}</td><td>{student.couponNo}</td><td>{student.age || "—"}</td>
-                            <td>{student.phoneNo || "—"}</td><td>{student.gender || "—"}</td><td><span className="size-tag">{student.tshirtSize || "—"}</span></td>
-                          </tr>
-                        ))}
+                        {reportStudents.map((student) => {
+                          const draft = studentOptionDrafts[student.rowIndex] ?? {
+                            tshirtOption: student.tshirtOption ?? "",
+                            bigBox: student.bigBox ?? "",
+                          };
+                          const saving = pendingOptionRows.has(student.rowIndex);
+                          const studentLabel = student.name || `Coupon ${student.couponNo}`;
+                          return (
+                            <tr key={student.id}>
+                              <td>{student.name || "—"}</td><td>{student.couponNo}</td><td>{student.age || "—"}</td>
+                              <td>{student.phoneNo || "—"}</td><td>{student.gender || "—"}</td><td><span className="size-tag">{student.tshirtSize || "—"}</span></td>
+                              <td>
+                                <div className="row-option-control">
+                                  <select
+                                    className="row-option-select"
+                                    aria-label={`T-shirt option for ${studentLabel}`}
+                                    value={draft.tshirtOption}
+                                    disabled={busy || saving}
+                                    onChange={(event) => setStudentOptionDrafts((current) => ({
+                                      ...current,
+                                      [student.rowIndex]: { ...draft, tshirtOption: event.target.value },
+                                    }))}
+                                  >
+                                    <option value="">Choose</option>
+                                    <option value="Yes">Yes</option>
+                                    <option value="No">No</option>
+                                  </select>
+                                  <button
+                                    className="button secondary row-save-button"
+                                    type="button"
+                                    disabled={busy || saving || !draft.tshirtOption}
+                                    onClick={() => { void handleUpdateStudentOption(student, "tshirtOption", draft.tshirtOption); }}
+                                  >
+                                    {saving && savingOptionFields[student.rowIndex] === "tshirtOption" ? "Saving…" : "Save"}
+                                  </button>
+                                </div>
+                              </td>
+                              <td>
+                                <div className="row-option-control">
+                                  <select
+                                    className="row-option-select"
+                                    aria-label={`BigBox option for ${studentLabel}`}
+                                    value={draft.bigBox}
+                                    disabled={busy || saving}
+                                    onChange={(event) => setStudentOptionDrafts((current) => ({
+                                      ...current,
+                                      [student.rowIndex]: { ...draft, bigBox: event.target.value },
+                                    }))}
+                                  >
+                                    <option value="">Choose</option>
+                                    <option value="Yes">Yes</option>
+                                    <option value="No">No</option>
+                                  </select>
+                                  <button
+                                    className="button secondary row-save-button"
+                                    type="button"
+                                    disabled={busy || saving || !draft.bigBox}
+                                    onClick={() => { void handleUpdateStudentOption(student, "bigBox", draft.bigBox); }}
+                                  >
+                                    {saving && savingOptionFields[student.rowIndex] === "bigBox" ? "Saving…" : "Save"}
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -462,7 +816,7 @@ export default function App() {
         )}
         <footer className="footer-note">
           {storageReady
-            ? "Teacher assignments and T-shirt sizes are saved to the student's row in Google Sheets."
+            ? "Teacher assignments, T-shirt options, and BigBox choices are saved to student rows in Google Sheets."
             : "Deploy the Apps Script web app and set its URL in .env to load or update student rows."}
         </footer>
       </main>

@@ -13,6 +13,8 @@ export interface Student {
   teacherId?: string;
   teacherName?: string;
   tshirtSize?: TshirtSize;
+  tshirtOption?: string;
+  bigBox?: string;
   registeredAt?: string;
   registeredBy?: string;
 }
