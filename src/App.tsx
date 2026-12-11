@@ -289,6 +289,8 @@ export default function App() {
     });
     return counts;
   }, [students]);
+  const registeredStudentCount = students.filter((student) => Boolean(student.teacherId)).length;
+  const unregisteredStudentCount = students.length - registeredStudentCount;
 
   const filteredStudents = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -438,8 +440,16 @@ export default function App() {
             <h1>Student registration</h1>
             <p className="muted">Find a student by name or coupon number, assign a teacher, and record a T-shirt size.</p>
           </div>
-          <div className="summary-card">
-            <span>STUDENTS LOADED</span><strong>{students.length}</strong>
+          <div className="summary-cards" aria-label="Student registration totals">
+            <div className="summary-card">
+              <span>TOTAL KIDS</span><strong>{students.length}</strong>
+            </div>
+            <div className="summary-card registered">
+              <span>REGISTERED</span><strong>{registeredStudentCount}</strong>
+            </div>
+            <div className="summary-card not-registered">
+              <span>NOT REGISTERED</span><strong>{unregisteredStudentCount}</strong>
+            </div>
           </div>
         </section>
 

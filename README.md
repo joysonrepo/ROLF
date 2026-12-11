@@ -15,6 +15,7 @@ The selected Apps Script access mode means **anyone who obtains the deployment U
 ## Sheet layout and registration
 
 - The script finds the worksheet with a **Coupon No** header (it prefers tabs named **Student list** or **Stundent list**). `Name`, `Age`, `Phone No`, `Gender`, and `Received` are also loaded when present.
+- The top summary shows total kids, registered kids (a teacher is assigned), and kids not yet registered.
 - On the first request, the script adds **Teacher** and **Size** columns at the end if they do not already exist.
 - Student search results are green when a coupon number is present and the **Received** cell has a value, yellow when a coupon number is present but **Received** is empty, and red when the coupon number is missing. Named roster rows without coupon numbers are included so they can be identified and corrected.
 - On the registration page, choose **Add new kid** to open a form. Coupon number and name are required; age, phone number, and gender are optional. Adding a kid writes a new row to the roster, and coupon numbers must be unique.

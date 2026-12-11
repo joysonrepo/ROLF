@@ -1,6 +1,6 @@
 const SPREADSHEET_ID = "1XQmrQlt7NBbz5HSE7l1iLjJ9ExyUOrTqKWf2opXp8b0";
 const ROSTER_SHEET_NAMES = ["Student list", "Stundent list"];
-const STARTER_TEACHERS = ["Angel", "Shakina", "Dixcy", "Ruth", "Vidya","Mary","Shilpa","Monisha"];
+const STARTER_TEACHERS = ["Angel", "Shakina", "Dixcy", "Ruth", "Vidya","Mary","Shilpa","Monisha","Blessy","Kiruthika","Sarala","Rebecca","Elshadai","Lisha","Hannah","Mercy","Mahima","Angelin","Sagarika","Jannet"];
 
 function doGet(e) {
   const path = e && e.parameter ? e.parameter.path : "";
