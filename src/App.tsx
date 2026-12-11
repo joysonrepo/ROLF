@@ -79,6 +79,8 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [selectedStudentId, setSelectedStudentId] = useState("");
+  const [addCouponFormOpen, setAddCouponFormOpen] = useState(false);
+  const [newCouponNo, setNewCouponNo] = useState("");
   const [selectedTeacherId, setSelectedTeacherId] = useState("");
   const [selectedSize, setSelectedSize] = useState<TshirtSize | "">("");
   const [reportTeacherId, setReportTeacherId] = useState("");
@@ -169,6 +171,35 @@ export default function App() {
       setNotice(`${result.student.name} was added to the roster.`);
     } catch (addError) {
       setError(`Could not add student: ${messageFromError(addError)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAddCoupon(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedStudent || selectedStudent.couponNo.trim() || !storageReady) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await apiRequest<{ student: Pick<Student, "id" | "rowIndex" | "couponNo"> }>("add-coupon", {
+        method: "POST",
+        body: JSON.stringify({
+          rowIndex: selectedStudent.rowIndex,
+          name: selectedStudent.name,
+          couponNo: newCouponNo,
+        }),
+      });
+      setStudents((current) => current.map((student) => student.rowIndex === result.student.rowIndex
+        ? { ...student, ...result.student }
+        : student));
+      setSelectedStudentId(result.student.id);
+      setNewCouponNo("");
+      setAddCouponFormOpen(false);
+      setNotice(`Coupon ${result.student.couponNo} added. You can now register ${selectedStudent.name || "this student"}.`);
+    } catch (couponError) {
+      setError(`Could not add coupon number: ${messageFromError(couponError)}`);
     } finally {
       setBusy(false);
     }
@@ -573,7 +604,13 @@ export default function App() {
                           key={student.id}
                           className={`student-result validation-${rosterStatus} ${selectedStudentId === student.id ? "selected" : ""} ${student.teacherId ? "registered" : ""}`}
                           disabled={saving}
-                          onClick={() => { setSelectedStudentId(student.id); setSelectedTeacherId(""); setSelectedSize(""); }}
+                          onClick={() => {
+                            setSelectedStudentId(student.id);
+                            setSelectedTeacherId("");
+                            setSelectedSize("");
+                            setAddCouponFormOpen(false);
+                            setNewCouponNo("");
+                          }}
                         >
                           <span className="student-avatar">{(student.name || "#").slice(0, 1).toUpperCase()}</span>
                           <span className="student-main">
@@ -612,7 +649,43 @@ export default function App() {
                   <p className="muted">T-shirt size: {selectedStudent.tshirtSize || "Not recorded"}</p>
                 </div>
               ) : !selectedStudent.couponNo.trim() ? (
-                <div className="empty-state compact">Add a coupon number to this roster entry before registering the student.</div>
+                <div className="missing-coupon-panel">
+                  <p className="muted small-text">This student needs a coupon number before registration.</p>
+                  {!addCouponFormOpen ? (
+                    <button
+                      className="button primary wide"
+                      type="button"
+                      disabled={busy || !storageReady}
+                      onClick={() => { setAddCouponFormOpen(true); setError(""); }}
+                    >
+                      Add coupon number
+                    </button>
+                  ) : (
+                    <form className="stacked-form" onSubmit={handleAddCoupon}>
+                      <label className="field">
+                        <span>New coupon number</span>
+                        <input
+                          value={newCouponNo}
+                          onChange={(event) => setNewCouponNo(event.target.value)}
+                          required
+                          autoFocus
+                          disabled={busy}
+                        />
+                      </label>
+                      <button className="button primary wide" type="submit" disabled={busy || !storageReady || !newCouponNo.trim()}>
+                        {busy ? "Saving…" : "Save coupon and continue"}
+                      </button>
+                      <button
+                        className="button quiet"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => { setAddCouponFormOpen(false); setNewCouponNo(""); }}
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  )}
+                </div>
               ) : (
                 <>
                   <div className="selected-student">

@@ -10,7 +10,7 @@ function doGet(e) {
 
 function doPost(e) {
   const path = e && e.parameter ? e.parameter.path : "";
-  if (path !== "register" && path !== "add-student" && path !== "teacher-options" && path !== "student-options") {
+  if (path !== "register" && path !== "add-student" && path !== "add-coupon" && path !== "teacher-options" && path !== "student-options") {
     return jsonOutput({ error: "Unknown POST endpoint." });
   }
 
@@ -18,6 +18,7 @@ function doPost(e) {
     const body = JSON.parse(e.postData && e.postData.contents ? e.postData.contents : "{}");
     if (path === "register") return handleRegistration(body);
     if (path === "add-student") return handleAddStudent(body);
+    if (path === "add-coupon") return handleAddCoupon(body);
     if (path === "teacher-options") return handleTeacherOptions(body);
     return handleStudentOptions(body);
   } catch (error) {
@@ -251,6 +252,55 @@ function handleAddStudent(body) {
     });
   } catch (error) {
     return jsonOutput({ error: error.message || "Could not add the student." });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleAddCoupon(body) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return jsonOutput({ error: "Another roster change is being saved. Please try again." });
+
+  try {
+    const rowIndex = Number(body.rowIndex);
+    const name = String(body.name || "").trim();
+    const couponNo = String(body.couponNo || "").trim();
+    if (!Number.isInteger(rowIndex) || !name || !couponNo) {
+      throw new Error("Student name and coupon number are required.");
+    }
+
+    const context = getRosterContext();
+    const sheet = context.sheet;
+    const columns = context.columns;
+    const firstDataRow = context.headerRow + 1;
+    const lastRow = sheet.getLastRow();
+    if (rowIndex < firstDataRow || rowIndex > lastRow) {
+      throw new Error("The selected student row no longer exists. Refresh the roster.");
+    }
+
+    const currentRow = sheet.getRange(rowIndex, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+    if (readCell(currentRow, columns.name) !== name) {
+      throw new Error("The selected student changed. Refresh the roster and try again.");
+    }
+    if (readCell(currentRow, columns.coupon)) {
+      throw new Error("This student already has a coupon number. Refresh the roster.");
+    }
+
+    const coupons = sheet.getRange(firstDataRow, columns.coupon + 1, lastRow - context.headerRow, 1).getDisplayValues();
+    const duplicate = coupons.some(row => String(row[0]).trim().toLowerCase() === couponNo.toLowerCase());
+    if (duplicate) throw new Error("That coupon number is already on the roster.");
+
+    sheet.getRange(rowIndex, columns.coupon + 1).setNumberFormat("@");
+    sheet.getRange(rowIndex, columns.coupon + 1).setValue(couponNo);
+    return jsonOutput({
+      student: {
+        id: couponNo,
+        rowIndex: rowIndex,
+        couponNo: couponNo
+      }
+    });
+  } catch (error) {
+    return jsonOutput({ error: error.message || "Could not add the coupon number." });
   } finally {
     lock.releaseLock();
   }
