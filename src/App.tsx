@@ -442,6 +442,96 @@ export default function App() {
     URL.revokeObjectURL(url);
   }
 
+  function downloadTeacherPng() {
+    if (!reportTeacher || reportStudents.length === 0) return;
+
+    const columns = [
+      { title: "STUDENT", width: 250, value: (student: Student) => student.name || "—" },
+      { title: "COUPON", width: 120, value: (student: Student) => student.couponNo || "—" },
+      { title: "AGE", width: 80, value: (student: Student) => student.age || "—" },
+      { title: "PHONE", width: 180, value: (student: Student) => student.phoneNo || "—" },
+      { title: "GENDER", width: 120, value: (student: Student) => student.gender || "—" },
+      { title: "T-SHIRT SIZE", width: 140, value: (student: Student) => student.tshirtSize || "—" },
+      { title: "T-SHIRT OPTION", width: 180, value: (student: Student) => student.tshirtOption || "—" },
+      { title: "BIGBOX", width: 140, value: (student: Student) => student.bigBox || "—" },
+    ];
+    const padding = 48;
+    const canvas = document.createElement("canvas");
+    const headerHeight = 48;
+    const rowHeight = 44;
+    const tableTop = 188;
+    canvas.width = padding * 2 + columns.reduce((total, column) => total + column.width, 0);
+    canvas.height = tableTop + headerHeight + reportStudents.length * rowHeight + padding;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      setError("Could not create the PNG image in this browser.");
+      return;
+    }
+
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "#b8323c";
+    context.font = "700 13px Arial, sans-serif";
+    context.fillText("TEACHER STUDENT LIST", padding, 46);
+    context.fillStyle = "#172235";
+    context.font = "700 30px Arial, sans-serif";
+    context.fillText(reportTeacher.name, padding, 88);
+    context.fillStyle = "#748197";
+    context.font = "14px Arial, sans-serif";
+    context.fillText(`${reportStudents.length} students · Generated ${new Date().toLocaleDateString()}`, padding, 118);
+
+    let columnX = padding;
+    context.fillStyle = "#f3f5f8";
+    context.fillRect(padding, tableTop, canvas.width - padding * 2, headerHeight);
+    context.font = "700 11px Arial, sans-serif";
+    context.fillStyle = "#66748a";
+    columns.forEach((column) => {
+      context.fillText(column.title, columnX + 12, tableTop + 29);
+      columnX += column.width;
+    });
+
+    context.font = "14px Arial, sans-serif";
+    reportStudents.forEach((student, rowIndex) => {
+      const rowTop = tableTop + headerHeight + rowIndex * rowHeight;
+      context.fillStyle = rowIndex % 2 === 0 ? "#ffffff" : "#fafbfc";
+      context.fillRect(padding, rowTop, canvas.width - padding * 2, rowHeight);
+      context.strokeStyle = "#e8edf2";
+      context.beginPath();
+      context.moveTo(padding, rowTop + rowHeight);
+      context.lineTo(canvas.width - padding, rowTop + rowHeight);
+      context.stroke();
+
+      let cellX = padding;
+      columns.forEach((column) => {
+        const text = column.value(student);
+        const maxWidth = column.width - 24;
+        let visibleText = text;
+        while (visibleText.length > 0 && context.measureText(`${visibleText}…`).width > maxWidth) {
+          visibleText = `${visibleText.slice(0, -1)}`;
+        }
+        if (visibleText !== text) visibleText = `${visibleText}…`;
+        context.fillStyle = "#3c485b";
+        context.fillText(visibleText, cellX + 12, rowTop + 27);
+        cellX += column.width;
+      });
+    });
+
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        setError("Could not create the PNG image. Please try again.");
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${reportTeacher.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-students.png`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setError("");
+      setNotice(`Downloaded ${reportTeacher.name}'s student list as PNG.`);
+    }, "image/png");
+  }
+
   if (loading) {
     return (
       <main className="centered-page">
@@ -734,9 +824,14 @@ export default function App() {
           <section className="panel reports-panel">
             <div className="panel-heading">
               <div><p className="eyebrow">TEACHER REPORTS</p><h2>Students and T-shirt totals</h2></div>
-              <button className="button secondary" onClick={downloadTeacherCsv} disabled={!reportTeacher || reportStudents.length === 0}>
-                Download CSV
-              </button>
+              <div className="report-download-actions">
+                <button className="button secondary" onClick={downloadTeacherCsv} disabled={!reportTeacher || reportStudents.length === 0}>
+                  Download CSV
+                </button>
+                <button className="button secondary" onClick={downloadTeacherPng} disabled={!reportTeacher || reportStudents.length === 0}>
+                  Download PNG
+                </button>
+              </div>
             </div>
             <label className="field report-select">
               <span>Select teacher</span>

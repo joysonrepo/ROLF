@@ -21,7 +21,8 @@ The selected Apps Script access mode means **anyone who obtains the deployment U
 - Selecting a student without a coupon number lets you add a unique coupon directly to that existing roster row, then continue with registration.
 - On the registration page, choose **Add new kid** to open a form. Coupon number and name are required; age, phone number, and gender are optional. Adding a kid writes a new row to the roster, and coupon numbers must be unique.
 - On **Teacher lists & T-shirts**, T-shirt and BigBox responses have separate save actions, each of which can update all students assigned to the selected teacher. Teacher-wide selectors prefill when all assigned students share the same saved response; individual rows prefill their own saved responses. Each student row has separate save actions. The script adds **T-shirt Option** and **BigBox** columns if needed.
+- Teacher reports can be downloaded as CSV or as a PNG image of the selected teacher's student list.
 - Registering a student writes the chosen teacher and size to those columns on the same row. The script checks the coupon number again before writing to avoid updating a stale row.
 - The available teachers start with Angel, Shakina, Dixcy, Ruth, and Vidya, plus teacher names already found in the Teacher column.
 
-The app supports XXS, XS, S, M, L, XL, and XXL. The 10–15 student range per teacher is advisory. Download teacher CSV reports regularly and use Google Sheets version history or export for backups.
+The available T-shirt sizes are S1, S3, S4, S5, S6, and XS. The 10–15 student range per teacher is advisory. Download teacher CSV reports regularly and use Google Sheets version history or export for backups.

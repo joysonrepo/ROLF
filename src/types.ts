@@ -1,4 +1,4 @@
-export const TSHIRT_SIZES = ["XXS", "XS", "S", "M", "L", "XL", "XXL"] as const;
+export const TSHIRT_SIZES = ["S1", "S3", "S4", "S5", "S6", "XS"] as const;
 export type TshirtSize = (typeof TSHIRT_SIZES)[number];
 
 export interface Student {

@@ -71,6 +71,7 @@ h3 { font-size: 17px; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .roster-actions { display: flex; gap: 8px; }
 .panel-heading .eyebrow { margin-bottom: 6px; }
+.report-download-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .small-text { font-size: 12px; line-height: 1.5; }
 .roster-panel > .small-text { margin: 14px 0 18px; }
 .button { border: 0; border-radius: 10px; padding: 10px 15px; font-weight: 600; font-size: 12px; transition: background .15s, transform .15s; }
